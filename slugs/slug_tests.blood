@@ -1,0 +1,164 @@
+namespace slugs
+
+test "lowercases, trims and joins words with hyphens" {
+    assert slugify("Hello World") == "hello-world"
+    assert slugify("  Hello   World  ") == "hello-world"
+    assert slugify("\tTabs\nand\r\nnewlines ") == "tabs-and-newlines"
+    assert slugify("Release 2.0 is here") == "release-2-0-is-here"
+}
+
+test "punctuation and repeated separators collapse to one" {
+    assert slugify("Hello, World!") == "hello-world"
+    assert slugify("a -- b __ c") == "a-b-c"
+    assert slugify("---Leading and trailing---") == "leading-and-trailing"
+    assert slugify("C++ / C# & Rust?!") == "c-c-rust"
+    assert slugify("one...two///three") == "one-two-three"
+}
+
+test "apostrophes join instead of splitting a word" {
+    assert slugify("Don't Stop") == "dont-stop"
+    assert slugify("It’s a Rock’n’Roll Night") == "its-a-rocknroll-night"
+}
+
+test "accented Latin letters become ASCII" {
+    assert slugify("Crème Brûlée & Co.") == "creme-brulee-co"
+    assert slugify("Ça va? Où es-tu?") == "ca-va-ou-es-tu"
+    assert slugify("Ñandú señor") == "nandu-senor"
+    assert slugify("Árvíztűrő tükörfúrógép") == "arvizturo-tukorfurogep"
+    assert slugify("Şişli Çarşı İstanbul ılık") == "sisli-carsi-istanbul-ilik"
+    assert slugify("Bucureşti Ţară Ștefan Țară") == "bucuresti-tara-stefan-tara"
+    assert slugify("Tiếng Việt có dấu") == "tieng-viet-co-dau"
+}
+
+test "ligatures and special Latin letters spell out" {
+    assert slugify("Ærø") == "aero"
+    assert slugify("Œuvre æther") == "oeuvre-aether"
+    assert slugify("Þórshöfn Ðað") == "thorshofn-dad"
+    assert slugify("Ĳsselmeer") == "ijsselmeer"
+    assert slugify("Øresund Ħal Đorđe") == "oresund-hal-dorde"
+}
+
+test "German sharp s becomes ss in both cases" {
+    assert slugify("Straße") == "strasse"
+    assert slugify("STRAẞE") == "strasse"
+    assert slugify("Grüße aus Köln") == "grusse-aus-koln"
+}
+
+test "Polish letters, including l with stroke" {
+    assert slugify("Łódź") == "lodz"
+    assert slugify("Zażółć gęślą jaźń") == "zazolc-gesla-jazn"
+    assert slugify("ŁÓDŹ") == "lodz"
+}
+
+test "Cyrillic is transliterated" {
+    assert slugify("Привет мир") == "privet-mir"
+    assert slugify("Щука и ёж") == "shchuka-i-yozh"
+    assert slugify("Объявление") == "obyavlenie"
+    assert slugify("Київ, Україна") == "kiyiv-ukrayina"
+    assert slugify("Београд Љубљана") == "beograd-ljubljana"
+}
+
+test "Greek is transliterated with vowel digraphs" {
+    assert slugify("Καλημέρα κόσμε") == "kalimera-kosme"
+    assert slugify("Αθήνα") == "athina"
+    assert slugify("Ευρώπη") == "evropi"
+    assert slugify("Ουρανός") == "ouranos"
+    assert slugify("ψυχή") == "psychi"
+}
+
+test "scripts without a table end the word in ASCII mode" {
+    assert slugify("東京タワー") == ""
+    assert slugify("Tokyo 東京 Tower") == "tokyo-tower"
+    assert slugify("abc東def") == "abc-def"
+    assert slugify("שלום world") == "world"
+    assert slugify("مرحبا ٢٠٢٦") == "2026"
+}
+
+test "emoji and symbols act as separators" {
+    assert slugify("I ❤️ NY") == "i-ny"
+    assert slugify("🎉🎉 Party 🎉 Time 🎉") == "party-time"
+    assert slugify("👨‍👩‍👧 family") == "family"
+    assert slugify("100% → 200°") == "100-200"
+}
+
+test "empty, whitespace-only and punctuation-only input give an empty slug" {
+    assert slugify("") == ""
+    assert slugify("   \t\n ") == ""
+    assert slugify("!!!---???...") == ""
+    assert slugify("🎉🔥💯") == ""
+    assert slugify("''’") == ""
+}
+
+test "decomposed accents are dropped in ASCII mode" {
+    assert slugify("Cre\u{0300}me bru\u{0302}le\u{0301}e") == "creme-brulee"
+}
+
+test "underscore separator" {
+    let o = Options { separator: .Underscore }
+    assert slugify_with("Hello, World!", o) == "hello_world"
+    assert slugify_with("snake-case-input here", o) == "snake_case_input_here"
+    assert slugify_with("__a__b__", o) == "a_b"
+}
+
+test "keep case" {
+    let o = Options { keep_case: true }
+    assert slugify_with("Hello World", o) == "Hello-World"
+    assert slugify_with("Crème Brûlée", o) == "Creme-Brulee"
+    assert slugify_with("Привет Мир", o) == "Privet-Mir"
+    assert slugify_with("Æsir Øl", o) == "Aesir-Ol"
+    assert slugify_with("Жук", o) == "Zhuk"
+}
+
+test "max length cuts at a separator boundary" {
+    let o = Options { max_length: 20 }
+    assert slugify_with("A very long article title here", o) == "a-very-long-article"
+    assert slugify_with("short", o) == "short"
+    assert slugify_with("exactly-twenty-chars", o) == "exactly-twenty-chars"
+    assert slugify_with("exactly twenty chars and more", o) == "exactly-twenty-chars"
+    assert slugify_with("one two", Options { max_length: 4 }) == "one"
+    assert slugify_with("one two", Options { max_length: 3 }) == "one"
+    assert slugify_with("supercalifragilistic", Options { max_length: 5 }) == "super"
+    assert slugify_with("a b c", Options { max_length: 1 }) == "a"
+}
+
+test "max length counts characters in Unicode mode" {
+    let o = Options { unicode: true, max_length: 6 }
+    assert slugify_with("Привет мир", o) == "привет"
+    assert slugify_with("Привет мир", Options { unicode: true, max_length: 8 }) == "привет"
+    assert slugify_with("東京タワー", Options { unicode: true, max_length: 2 }) == "東京"
+}
+
+test "Unicode mode keeps letters of every script" {
+    let o = Options { unicode: true }
+    assert slugify_with("Привет мир", o) == "привет-мир"
+    assert slugify_with("Crème Brûlée & Co.", o) == "crème-brûlée-co"
+    assert slugify_with("東京タワー 2026", o) == "東京タワー-2026"
+    assert slugify_with("Καλημέρα, κόσμε!", o) == "καλημέρα-κόσμε"
+    assert slugify_with("I ❤️ Straße", o) == "i-straße"
+    assert slugify_with("Привет мир", Options { unicode: true, keep_case: true }) == "Привет-мир"
+}
+
+test "Unicode mode keeps combining marks inside a word" {
+    let o = Options { unicode: true }
+    assert slugify_with("Cre\u{0300}me", o) == "cre\u{0300}me"
+    assert slugify_with("\u{0301}abc", o) == "abc"
+}
+
+test "very long input does not panic and stays bounded" {
+    let long: str = ""
+    for _ in 0..5000 {
+        long.push("Crème Brûlée ")
+    }
+    let s = slugify(long)
+    assert s.starts_with("creme-brulee-creme-brulee")
+    assert s.len() == 5000 * 13 - 1
+    let capped = slugify_with(long, Options { max_length: 30 })
+    assert capped == "creme-brulee-creme-brulee"
+}
+
+test "transliterate keeps case and spacing" {
+    assert transliterate("Crème Brûlée & Co.") == "Creme Brulee & Co."
+    assert transliterate("Łódź") == "Lodz"
+    assert transliterate("Привет, мир!") == "Privet, mir!"
+    assert transliterate("Straße 東京") == "Strasse "
+}
