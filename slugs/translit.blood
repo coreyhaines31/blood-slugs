@@ -1,0 +1,353 @@
+namespace slugs
+
+// Transliteration tables, written for this project from the Unicode code charts.
+// Every lookup takes a lowercase code point (callers lower it with
+// `std.text.lower_char` first) and returns its lowercase ASCII spelling.
+//
+// The Latin block strings hold one base letter per code point, so upper and
+// lower forms both land on the same letter. `?` marks a code point with a
+// multi-letter spelling (handled in `latin_special`) and `-` marks a symbol.
+
+/// U+00C0..U+00FF, one entry per code point.
+priv const LATIN_1: str = "aaaaaa?ceeeeiiiidnooooo-ouuuuy??aaaaaa?ceeeeiiiidnooooo-ouuuuy?y"
+
+/// U+0100..U+017F (Latin Extended-A), one entry per code point.
+priv const LATIN_EXT_A: str = "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiii??jjkkkllllllllllnnnnnnn??oooooo??rrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs"
+
+/// U+1E00..U+1E95 (Latin Extended Additional), one entry per upper/lower pair.
+priv const LATIN_EXT_ADDITIONAL: str = "abbbcdddddeeeeefghhhhhiikkkllllmmmnnnnoooopprrrrsssssttttuuuuuvvwwwwwxxyzzz"
+
+/// The ASCII spelling of the lowercase code point `c`, or `.None` when no
+/// table covers it. `.Some("")` is a known letter with no spelling, such as
+/// the Cyrillic soft sign. `prev` is the previous lowercase code point, which
+/// Greek vowel digraphs need.
+pub fn ascii_spelling(c: u32, prev: u32) -> Option<str> {
+    if c < 0x80 {
+        let b = c.to_u8()
+        if std.text.is_ascii_alnum(b) {
+            return .Some(std.text.from_scalar(c))
+        }
+        return .None
+    }
+    if c < 0x0250 {
+        return latin(c)
+    }
+    if c >= 0x0370 && c < 0x0400 {
+        return greek(c, prev)
+    }
+    if c >= 0x0400 && c < 0x0530 {
+        return cyrillic(c)
+    }
+    if c >= 0x1E00 && c < 0x1F00 {
+        return latin_ext_additional(c)
+    }
+    if c >= 0x1F00 && c < 0x2000 {
+        return greek_extended(c, prev)
+    }
+    if c >= 0x0250 && c < 0x02B0 {
+        return ipa(c)
+    }
+    digit_or_fullwidth(c)
+}
+
+/// One letter from a block string, or `.None` for a symbol entry.
+priv fn table_letter(table: str, i: u64) -> Option<str> {
+    let b = table.byte(i)
+    if b == '-' {
+        return .None
+    }
+    .Some(std.text.from_scalar(b.to_u32()))
+}
+
+/// Latin-1 Supplement, Latin Extended-A and Latin Extended-B.
+priv fn latin(c: u32) -> Option<str> {
+    if latin_special(c) is .Some(s) {
+        return .Some(s)
+    }
+    if c >= 0xC0 && c <= 0xFF {
+        return table_letter(LATIN_1, (c - 0xC0).to_u64())
+    }
+    if c >= 0x0100 && c <= 0x017F {
+        return table_letter(LATIN_EXT_A, (c - 0x0100).to_u64())
+    }
+    if c >= 0x0180 {
+        return latin_ext_b(c)
+    }
+    latin_1_symbol(c)
+}
+
+/// Latin letters that spell as more than one ASCII letter.
+priv fn latin_special(c: u32) -> Option<str> {
+    match c {
+        0x00C6 | 0x00E6 => .Some("ae")
+        0x00DE | 0x00FE => .Some("th")
+        0x00DF => .Some("ss")
+        0x0132 | 0x0133 => .Some("ij")
+        0x014A | 0x014B => .Some("ng")
+        0x0152 | 0x0153 => .Some("oe")
+        0x01C4 | 0x01C5 | 0x01C6 => .Some("dz")
+        0x01C7 | 0x01C8 | 0x01C9 => .Some("lj")
+        0x01CA | 0x01CB | 0x01CC => .Some("nj")
+        0x01E2 | 0x01E3 | 0x01FC | 0x01FD => .Some("ae")
+        0x01F1 | 0x01F2 | 0x01F3 => .Some("dz")
+        _ => .None
+    }
+}
+
+/// Letter-like characters in U+0080..U+00BF: ordinal indicators, micro sign
+/// and superscript digits.
+priv fn latin_1_symbol(c: u32) -> Option<str> {
+    match c {
+        0x00AA => .Some("a")
+        0x00BA => .Some("o")
+        0x00B5 => .Some("u")
+        0x00B9 => .Some("1")
+        0x00B2 => .Some("2")
+        0x00B3 => .Some("3")
+        _ => .None
+    }
+}
+
+/// Latin Extended-B (U+0180..U+024F), lowercase forms.
+priv fn latin_ext_b(c: u32) -> Option<str> {
+    match c {
+        0x0180 | 0x0183 => .Some("b")
+        0x0188 => .Some("c")
+        0x018C => .Some("d")
+        0x0192 => .Some("f")
+        0x0199 => .Some("k")
+        0x019A => .Some("l")
+        0x019E => .Some("n")
+        0x01A1 => .Some("o")
+        0x01A5 => .Some("p")
+        0x01AB | 0x01AD => .Some("t")
+        0x01B0 => .Some("u")
+        0x01B4 => .Some("y")
+        0x01B6 => .Some("z")
+        0x01CE | 0x01DF | 0x01E1 | 0x01FB | 0x0201 | 0x0203 | 0x0227 => .Some("a")
+        0x01D0 | 0x0209 | 0x020B => .Some("i")
+        0x01D2 | 0x01EB | 0x01ED | 0x01FF | 0x020D | 0x020F | 0x022B | 0x022D | 0x022F | 0x0231 => .Some("o")
+        0x01D4 | 0x01D6 | 0x01D8 | 0x01DA | 0x01DC | 0x0215 | 0x0217 => .Some("u")
+        0x01DD | 0x0205 | 0x0207 | 0x0229 => .Some("e")
+        0x01E5 | 0x01E7 | 0x01F5 => .Some("g")
+        0x01E9 => .Some("k")
+        0x01F0 | 0x0237 => .Some("j")
+        0x01F9 => .Some("n")
+        0x0211 | 0x0213 => .Some("r")
+        0x0219 => .Some("s")
+        0x021B => .Some("t")
+        0x021F => .Some("h")
+        0x0233 => .Some("y")
+        _ => .None
+    }
+}
+
+/// IPA Extensions that are lowercase forms of African and Azerbaijani letters.
+priv fn ipa(c: u32) -> Option<str> {
+    match c {
+        0x0253 => .Some("b")
+        0x0254 => .Some("o")
+        0x0257 => .Some("d")
+        0x0259 | 0x025B => .Some("e")
+        0x0263 => .Some("g")
+        0x0268 => .Some("i")
+        0x0272 => .Some("n")
+        0x0289 => .Some("u")
+        0x0292 => .Some("z")
+        _ => .None
+    }
+}
+
+/// Latin Extended Additional (U+1E00..U+1EFF), including Vietnamese.
+priv fn latin_ext_additional(c: u32) -> Option<str> {
+    if c <= 0x1E95 {
+        return table_letter(LATIN_EXT_ADDITIONAL, ((c - 0x1E00) / 2).to_u64())
+    }
+    match c {
+        0x1E96 => return .Some("h")
+        0x1E97 => return .Some("t")
+        0x1E98 => return .Some("w")
+        0x1E99 => return .Some("y")
+        0x1E9A => return .Some("a")
+        0x1E9B => return .Some("s")
+        0x1E9E | 0x1E9F => return .Some("ss")
+        _ => {}
+    }
+    if c >= 0x1EA0 && c <= 0x1EB7 {
+        return .Some("a")
+    }
+    if c >= 0x1EB8 && c <= 0x1EC7 {
+        return .Some("e")
+    }
+    if c >= 0x1EC8 && c <= 0x1ECB {
+        return .Some("i")
+    }
+    if c >= 0x1ECC && c <= 0x1EE3 {
+        return .Some("o")
+    }
+    if c >= 0x1EE4 && c <= 0x1EF1 {
+        return .Some("u")
+    }
+    if c >= 0x1EF2 && c <= 0x1EF9 {
+        return .Some("y")
+    }
+    .None
+}
+
+/// Cyrillic, lowercase forms: Russian, Ukrainian, Belarusian, Bulgarian,
+/// Serbian, Macedonian and Kazakh letters.
+priv fn cyrillic(c: u32) -> Option<str> {
+    match c {
+        0x0430 => .Some("a")
+        0x0431 => .Some("b")
+        0x0432 => .Some("v")
+        0x0433 => .Some("g")
+        0x0434 => .Some("d")
+        0x0435 => .Some("e")
+        0x0436 => .Some("zh")
+        0x0437 => .Some("z")
+        0x0438 => .Some("i")
+        0x0439 => .Some("y")
+        0x043A => .Some("k")
+        0x043B => .Some("l")
+        0x043C => .Some("m")
+        0x043D => .Some("n")
+        0x043E => .Some("o")
+        0x043F => .Some("p")
+        0x0440 => .Some("r")
+        0x0441 => .Some("s")
+        0x0442 => .Some("t")
+        0x0443 => .Some("u")
+        0x0444 => .Some("f")
+        0x0445 => .Some("kh")
+        0x0446 => .Some("ts")
+        0x0447 => .Some("ch")
+        0x0448 => .Some("sh")
+        0x0449 => .Some("shch")
+        0x044A => .Some("")
+        0x044B => .Some("y")
+        0x044C => .Some("")
+        0x044D => .Some("e")
+        0x044E => .Some("yu")
+        0x044F => .Some("ya")
+        0x0450 => .Some("e")
+        0x0451 => .Some("yo")
+        0x0452 => .Some("dj")
+        0x0453 => .Some("gj")
+        0x0454 => .Some("ye")
+        0x0455 => .Some("dz")
+        0x0456 => .Some("i")
+        0x0457 => .Some("yi")
+        0x0458 => .Some("j")
+        0x0459 => .Some("lj")
+        0x045A => .Some("nj")
+        0x045B => .Some("c")
+        0x045C => .Some("kj")
+        0x045D => .Some("i")
+        0x045E => .Some("u")
+        0x045F => .Some("dz")
+        0x0491 => .Some("g")
+        0x0493 => .Some("gh")
+        0x049B => .Some("q")
+        0x04A3 => .Some("ng")
+        0x04AF | 0x04B1 => .Some("u")
+        0x04BB => .Some("h")
+        0x04D9 => .Some("a")
+        0x04E9 => .Some("o")
+        _ => .None
+    }
+}
+
+/// Greek and Coptic, lowercase forms, after a simplified ELOT 743: the vowel
+/// digraphs `ου` spell `ou`, and `αυ`, `ευ`, `ηυ` spell `av`, `ev`, `iv`.
+priv fn greek(c: u32, prev: u32) -> Option<str> {
+    if c == 0x03C5 || c == 0x03CD {
+        if prev == 0x03BF {
+            return .Some("u")
+        }
+        if prev == 0x03B1 || prev == 0x03B5 || prev == 0x03B7 {
+            return .Some("v")
+        }
+    }
+    match c {
+        0x03B1 | 0x03AC => .Some("a")
+        0x03B2 => .Some("v")
+        0x03B3 => .Some("g")
+        0x03B4 => .Some("d")
+        0x03B5 | 0x03AD => .Some("e")
+        0x03B6 => .Some("z")
+        0x03B7 | 0x03AE => .Some("i")
+        0x03B8 => .Some("th")
+        0x03B9 | 0x03AF | 0x03CA | 0x0390 => .Some("i")
+        0x03BA => .Some("k")
+        0x03BB => .Some("l")
+        0x03BC => .Some("m")
+        0x03BD => .Some("n")
+        0x03BE => .Some("x")
+        0x03BF | 0x03CC => .Some("o")
+        0x03C0 => .Some("p")
+        0x03C1 => .Some("r")
+        0x03C2 | 0x03C3 => .Some("s")
+        0x03C4 => .Some("t")
+        0x03C5 | 0x03CD | 0x03CB | 0x03B0 => .Some("y")
+        0x03C6 => .Some("f")
+        0x03C7 => .Some("ch")
+        0x03C8 => .Some("ps")
+        0x03C9 | 0x03CE => .Some("o")
+        _ => .None
+    }
+}
+
+/// Greek Extended (polytonic Greek, U+1F00..U+1FFF): each letter takes the
+/// spelling of its base vowel or consonant.
+priv fn greek_extended(c: u32, prev: u32) -> Option<str> {
+    let base: u32 = if c < 0x1F70 {
+        let row = (c - 0x1F00) / 8
+        match row {
+            0 | 1 => 0x03B1
+            2 | 3 => 0x03B5
+            4 | 5 => 0x03B7
+            6 | 7 => 0x03B9
+            8 | 9 => 0x03BF
+            10 | 11 => 0x03C5
+            12 | 13 => 0x03C9
+            _ => 0
+        }
+    } else {
+        match c {
+            0x1F70 | 0x1F71 | 0x1F80 | 0x1F81 | 0x1F82 | 0x1F83 | 0x1F84 | 0x1F85 | 0x1F86 | 0x1F87 | 0x1FB0 | 0x1FB1 | 0x1FB2 | 0x1FB3 | 0x1FB4 | 0x1FB6 | 0x1FB7 => 0x03B1
+            0x1F72 | 0x1F73 => 0x03B5
+            0x1F74 | 0x1F75 | 0x1F90 | 0x1F91 | 0x1F92 | 0x1F93 | 0x1F94 | 0x1F95 | 0x1F96 | 0x1F97 | 0x1FC2 | 0x1FC3 | 0x1FC4 | 0x1FC6 | 0x1FC7 => 0x03B7
+            0x1F76 | 0x1F77 | 0x1FD0 | 0x1FD1 | 0x1FD2 | 0x1FD3 | 0x1FD6 | 0x1FD7 => 0x03B9
+            0x1F78 | 0x1F79 => 0x03BF
+            0x1F7A | 0x1F7B | 0x1FE0 | 0x1FE1 | 0x1FE2 | 0x1FE3 | 0x1FE6 | 0x1FE7 => 0x03C5
+            0x1FE4 | 0x1FE5 => 0x03C1
+            0x1F7C | 0x1F7D | 0x1FA0 | 0x1FA1 | 0x1FA2 | 0x1FA3 | 0x1FA4 | 0x1FA5 | 0x1FA6 | 0x1FA7 | 0x1FF2 | 0x1FF3 | 0x1FF4 | 0x1FF6 | 0x1FF7 => 0x03C9
+            _ => 0
+        }
+    }
+    if base == 0 {
+        return .None
+    }
+    greek(base, prev)
+}
+
+/// Non-ASCII decimal digits and fullwidth Latin letters and digits.
+priv fn digit_or_fullwidth(c: u32) -> Option<str> {
+    if c >= 0x0660 && c <= 0x0669 {
+        return .Some(std.text.from_scalar(c - 0x0660 + '0'))
+    }
+    if c >= 0x06F0 && c <= 0x06F9 {
+        return .Some(std.text.from_scalar(c - 0x06F0 + '0'))
+    }
+    if c >= 0x0966 && c <= 0x096F {
+        return .Some(std.text.from_scalar(c - 0x0966 + '0'))
+    }
+    if c >= 0xFF10 && c <= 0xFF19 {
+        return .Some(std.text.from_scalar(c - 0xFF10 + '0'))
+    }
+    if c >= 0xFF41 && c <= 0xFF5A {
+        return .Some(std.text.from_scalar(c - 0xFF41 + 'a'))
+    }
+    .None
+}

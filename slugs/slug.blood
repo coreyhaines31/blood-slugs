@@ -1,0 +1,214 @@
+namespace slugs
+
+/// The character placed between words in a slug.
+@derive(Copy, Eq, Show)
+pub enum Separator {
+    Hyphen
+    Underscore
+}
+
+/// The separator as text: `"-"` or `"_"`.
+pub fn Separator.text(s: Separator) -> str {
+    match s {
+        .Hyphen => "-"
+        .Underscore => "_"
+    }
+}
+
+/// The separator as one ASCII byte: `-` or `_`.
+pub fn Separator.byte(s: Separator) -> u8 {
+    match s {
+        .Hyphen => '-'
+        .Underscore => '_'
+    }
+}
+
+/// How `slugify_with` builds a slug. `Options {}` gives the defaults.
+@derive(Copy)
+pub struct Options {
+    /// The character between words.
+    pub separator: Separator = Separator.Hyphen
+    /// The longest slug, in characters; `0` means no limit. A slug is cut at
+    /// the last separator that fits, or mid-word when one word is too long.
+    pub max_length: u64 = 0
+    /// Keep upper-case letters instead of lowering them.
+    pub keep_case: bool = false
+    /// Keep letters and digits of every script as Unicode instead of
+    /// transliterating them to ASCII.
+    pub unicode: bool = false
+}
+
+/// What one code point contributes to a slug.
+priv enum Piece {
+    /// Letters or digits to append to the current word.
+    Word(str)
+    /// A combining mark, kept in Unicode mode when it follows a letter.
+    Mark(u32)
+    /// Contributes nothing and does not end the word (apostrophes, zero-width characters).
+    Silent
+    /// Ends the word: whitespace, punctuation, symbols, emoji and letters with no spelling.
+    Break
+}
+
+/// The URL slug of `text` with the default options: lower-case ASCII words
+/// joined by hyphens. `slugify("Crème Brûlée & Co.")` is `"creme-brulee-co"`.
+pub fn slugify(text: str) -> str {
+    slugify_with(text, Options {})
+}
+
+/// The URL slug of `text` built with `options`. The result is empty when
+/// `text` has no letters or digits.
+pub fn slugify_with(text: str, options: Options) -> str {
+    let sep = options.separator.text()
+    let out: str = ""
+    let pending = false
+    let prev: u32 = 0
+    for c in text.chars() {
+        let lower: u32 = std.text.lower_char(std.text.Char(c))
+        match piece(c, lower, prev, options) {
+            .Word(w) => {
+                if !w.is_empty() {
+                    if pending && !out.is_empty() {
+                        out.push(sep)
+                    }
+                    out.push(w)
+                    pending = false
+                }
+            }
+            .Mark(m) => {
+                if !pending && !out.is_empty() {
+                    out.push_scalar(m)
+                }
+            }
+            .Silent => {}
+            .Break => {
+                pending = true
+            }
+        }
+        prev = lower
+    }
+    if options.max_length > 0 {
+        return cut(out, options.max_length, options.separator.byte())
+    }
+    out
+}
+
+/// `text` with every letter the tables cover spelled in ASCII, keeping case,
+/// spacing and ASCII punctuation. Other non-ASCII characters are dropped, and
+/// non-ASCII whitespace becomes a space. `transliterate("Łódź")` is `"Lodz"`.
+pub fn transliterate(text: str) -> str {
+    let out: str = ""
+    let prev: u32 = 0
+    for c in text.chars() {
+        let lower: u32 = std.text.lower_char(std.text.Char(c))
+        if c < 0x80 {
+            out.push_scalar(c)
+        } else if ascii_spelling(lower, prev) is .Some(w) {
+            out.push(cased(w, c != lower))
+        } else if std.text.is_whitespace(std.text.Char(c)) {
+            out.push_byte(' ')
+        }
+        prev = lower
+    }
+    out
+}
+
+/// Classifies `c`, whose lowercase form is `lower`.
+priv fn piece(c: u32, lower: u32, prev: u32, options: Options) -> Piece {
+    if is_silent(c) {
+        return .Silent
+    }
+    if is_combining_mark(c) {
+        if options.unicode {
+            return .Mark(c)
+        }
+        return .Silent
+    }
+    let upper = c != lower
+    if options.unicode && c >= 0x80 {
+        if std.text.is_alphanumeric(std.text.Char(c)) {
+            let s: str = ""
+            s.push_scalar(if options.keep_case { c } else { lower })
+            return .Word(s)
+        }
+        return .Break
+    }
+    if ascii_spelling(lower, prev) is .Some(w) {
+        if options.keep_case {
+            return .Word(cased(w, upper))
+        }
+        return .Word(w)
+    }
+    .Break
+}
+
+/// `w` with its first letter in upper case when `upper` is set.
+priv fn cased(w: str, upper: bool) -> str {
+    if !upper || w.is_empty() {
+        return w.clone()
+    }
+    let s: str = ""
+    let first = std.text.ascii_upper(w.byte(0))
+    if first < 128 {
+        s.push_byte(first)
+    }
+    let rest: view str = w[1..]
+    s.push(rest)
+    s
+}
+
+/// Characters that vanish without splitting a word: apostrophes, the soft
+/// hyphen, zero-width characters and variation selectors.
+priv fn is_silent(c: u32) -> bool {
+    c == 0x27 || c == 0x2019 || c == 0x02BC || c == 0x00AD || (c >= 0x200B && c <= 0x200D) || c == 0x2060 || c == 0xFEFF || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF)
+}
+
+/// Combining diacritical marks, as found in decomposed (NFD) text.
+priv fn is_combining_mark(c: u32) -> bool {
+    (c >= 0x0300 && c <= 0x036F) || (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x1DC0 && c <= 0x1DFF) || (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE20 && c <= 0xFE2F)
+}
+
+/// `s` cut to at most `max` characters, at the last separator that fits when
+/// there is one, without a trailing separator.
+priv fn cut(s: str, max: u64, sep: u8) -> str {
+    let end: u64 = 0
+    let n: u64 = 0
+    for c in s.chars() {
+        if n == max {
+            break
+        }
+        end += utf8_len(c)
+        n += 1
+    }
+    if end == s.len() {
+        return s.clone()
+    }
+    // The cut falls inside the slug: keep whole words when one fits.
+    if s.byte(end) != sep {
+        let back = end
+        while back > 0 && s.byte(back - 1) != sep {
+            back -= 1
+        }
+        if back > 0 {
+            end = back
+        }
+    }
+    while end > 0 && s.byte(end - 1) == sep {
+        end -= 1
+    }
+    let head: view str = s[0..end]
+    head.to_owned()
+}
+
+/// The number of bytes UTF-8 uses for the scalar `c`.
+priv fn utf8_len(c: u32) -> u64 {
+    if c < 0x80 {
+        1
+    } else if c < 0x800 {
+        2
+    } else if c < 0x10000 {
+        3
+    } else {
+        4
+    }
+}

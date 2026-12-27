@@ -1,0 +1,7 @@
+Package {
+    name: "slug"
+    version: "0.1.0"
+    entry: "slug.main"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "slugs", source: .Path { path: "../slugs" }, caps: [] }]
+}

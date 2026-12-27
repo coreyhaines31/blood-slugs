@@ -1,0 +1,105 @@
+namespace slug
+
+test "prints the slug and exits 0" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["Crème Brûlée & Co."]) == EXIT_OK
+        assert std.sys.Stdio.Capture.stdout_text()? == "creme-brulee-co\n"
+    }
+}
+
+test "joins several words with spaces" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["Hello,", "World!"]) == EXIT_OK
+        assert std.sys.Stdio.Capture.stdout_text()? == "hello-world\n"
+    }
+}
+
+test "separator option" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["--separator", "_", "Hello, World!"]) == EXIT_OK
+        assert run(["-s", "-", "Hello, World!"]) == EXIT_OK
+        assert run(["--separator", "underscore", "a b"]) == EXIT_OK
+        assert std.sys.Stdio.Capture.stdout_text()? == "hello_world\nhello-world\na_b\n"
+    }
+}
+
+test "max length option" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["--max-length", "20", "A very long article title here"]) == EXIT_OK
+        assert std.sys.Stdio.Capture.stdout_text()? == "a-very-long-article\n"
+    }
+}
+
+test "unicode and keep case options" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["--unicode", "Привет мир"]) == EXIT_OK
+        assert run(["Привет мир"]) == EXIT_OK
+        assert run(["--keep-case", "Hello World"]) == EXIT_OK
+        assert std.sys.Stdio.Capture.stdout_text()? == "привет-мир\nprivet-mir\nHello-World\n"
+    }
+}
+
+test "json output" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["--json", "Crème Brûlée & Co."]) == EXIT_OK
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"input\":\"Crème Brûlée & Co.\",\"slug\":\"creme-brulee-co\"}\n"
+    }
+}
+
+test "empty slug exits 1" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["!!!"]) == EXIT_EMPTY
+        assert run([""]) == EXIT_EMPTY
+        assert run(["🎉🔥"]) == EXIT_EMPTY
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("no letters or digits")
+    }
+}
+
+test "empty slug in json reports the error and exits 1" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["--json", "..."]) == EXIT_EMPTY
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"input\":\"...\",\"slug\":\"\",\"error\":\"no letters or digits\"}\n"
+    }
+}
+
+test "bad usage exits 2" {
+    provide { std.sys.Stdio.Capture } {
+        assert run([]) == EXIT_USAGE
+        assert run(["--separator", ".", "hi"]) == EXIT_USAGE
+        assert run(["--max-length", "abc", "hi"]) == EXIT_USAGE
+        assert run(["--max-length", "-1", "hi"]) == EXIT_USAGE
+        assert run(["--no-such-flag", "hi"]) == EXIT_USAGE
+        assert run(["--stdin", "hi"]) == EXIT_USAGE
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "help and version exit 0" {
+    provide { std.sys.Stdio.Capture } {
+        assert run(["--help"]) == EXIT_OK
+        let help = std.sys.Stdio.Capture.stdout_text()?
+        assert help.contains("Usage: slug [OPTIONS] [TEXT]...")
+        assert help.contains("--max-length")
+        assert help.contains("--json")
+        std.sys.Stdio.Capture.clear_stdout()
+        assert run(["--version"]) == EXIT_OK
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("0.1.0")
+    }
+}
+
+test "stdin mode slugs each line and skips blank lines" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("One Title\n\nŁódź Story\r\n")
+        assert run(["--stdin"]) == EXIT_OK
+        assert std.sys.Stdio.Capture.stdout_text()? == "one-title\nlodz-story\n"
+    }
+}
+
+test "stdin mode exits 1 when any line has an empty slug" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("Good\n???\nAlso Good\n")
+        assert run(["--stdin", "--json"]) == EXIT_EMPTY
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"input\":\"Good\",\"slug\":\"good\"}\n{\"input\":\"???\",\"slug\":\"\",\"error\":\"no letters or digits\"}\n{\"input\":\"Also Good\",\"slug\":\"also-good\"}\n"
+    }
+}

@@ -1,0 +1,111 @@
+/// The `slug` command: prints the URL slug of a title.
+namespace slug
+
+/// Exit status when every input made a slug.
+pub const EXIT_OK: u8 = 0
+/// Exit status when an input has no letters or digits, so its slug is empty.
+pub const EXIT_EMPTY: u8 = 1
+/// Exit status for bad usage: an unknown flag, a bad value or missing text.
+pub const EXIT_USAGE: u8 = 2
+
+/// `slug [OPTIONS] [TEXT]...`
+@derive(cli.Command)
+@cli.Command(name: "slug", version: "0.1.0", about: "Turn a title into a URL slug.", after_help: "Exit status: 0 on success, 1 when the slug is empty (no letters or digits), 2 on bad usage.\n\nExamples:\n  slug \"Crème Brûlée & Co.\"\n  slug --separator _ \"Hello, World!\"\n  slug --max-length 20 \"A very long article title here\"\n  slug --unicode \"Привет мир\"\n  slug --json \"Hello, World!\"")
+pub struct Args {
+    @cli.Command(short: "s", value_name: "SEP", default: "-", allow_hyphen_values: true, help: "Separator between words: - or _ (also hyphen, underscore)")
+    separator: str
+    @cli.Command(short: "m", value_name: "N", default: "0", help: "Longest slug in characters, cut at a word boundary; 0 for no limit")
+    max_length: u64
+    @cli.Command(short: "k", help: "Keep upper-case letters")
+    keep_case: bool
+    @cli.Command(short: "u", help: "Keep letters of every script as Unicode instead of transliterating to ASCII")
+    unicode: bool
+    @cli.Command(help: "Read one title per line from standard input")
+    stdin: bool
+    @cli.Command(help: "Print JSON: one object per input")
+    json: bool
+    @cli.Command(positional: true, value_name: "TEXT", help: "The title to slugify; several words are joined with spaces")
+    text: Vec<str>
+}
+
+/// One slug as `--json` prints it.
+@derive(std.Json)
+pub struct Output {
+    input: str
+    slug: str
+    @std.Json(omit_empty)
+    error: str = ""
+}
+
+/// The separator named by `text`, or `.None` when it names none.
+pub fn separator_of(text: str) -> Option<slugs.Separator> {
+    match text {
+        "-" | "hyphen" => .Some(slugs.Separator.Hyphen)
+        "_" | "underscore" => .Some(slugs.Separator.Underscore)
+        _ => .None
+    }
+}
+
+/// Runs the command on `args` (without the program name) and returns its exit status.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    try {
+        let a = cli.parse<Args>(args)?
+        let .Some(sep) = separator_of(a.separator) else {
+            std.sys.Stdio.eprintln("slug: --separator must be - or _, not '${a.separator}'")
+            return EXIT_USAGE
+        }
+        let options = slugs.Options { separator: sep, max_length: a.max_length, keep_case: a.keep_case, unicode: a.unicode }
+        if a.stdin {
+            if !a.text.is_empty() {
+                std.sys.Stdio.eprintln("slug: give TEXT or --stdin, not both")
+                return EXIT_USAGE
+            }
+            let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+            let status = EXIT_OK
+            for line in input.lines() {
+                let title = line.trim_end()
+                if !title.is_empty() {
+                    if emit(title, options, a.json)? != EXIT_OK {
+                        status = EXIT_EMPTY
+                    }
+                }
+            }
+            return status
+        }
+        if a.text.is_empty() {
+            std.sys.Stdio.eprintln("slug: missing TEXT (try 'slug --help')")
+            return EXIT_USAGE
+        }
+        emit(std.text.join(a.text, " "), options, a.json)?
+    } catch {
+        std.sys.IoError { .. } => EXIT_EMPTY,
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("slug: standard input is not UTF-8")
+            EXIT_USAGE
+        },
+        u => cli.report(u),
+    }
+}
+
+/// Prints the slug of `title` and returns its exit status.
+priv fn emit(title: str, options: slugs.Options, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let slug = slugs.slugify_with(title, options)
+    let empty = slug.is_empty()
+    if json {
+        let error = if empty { "no letters or digits" } else { "" }
+        let line = std.json.encode(Output { input: title.clone(), slug, error })
+        line.push("\n")
+        std.sys.Stdio.write_out(line)?
+    } else if empty {
+        std.sys.Stdio.eprintln("slug: no letters or digits in '$title'")
+    } else {
+        slug.push("\n")
+        std.sys.Stdio.write_out(slug)?
+    }
+    if empty { EXIT_EMPTY } else { EXIT_OK }
+}
+
+/// The program entry.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    run(std.os.args())
+}
