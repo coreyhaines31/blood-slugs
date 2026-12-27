@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Blood toolchain
+        run: |
+          ver=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood)
+          test -n "$ver"
+          echo "Blood $ver"
+          curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.sh" && sh install.sh --version "$ver"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Show toolchain
+        run: |
+          blood --version
+          clang --version
+
+      - name: Fetch packages
+        run: blood pkg fetch
+
+      - name: Check
+        run: blood check
+
+      - name: Lint
+        run: blood lint
+
+      - name: Test
+        run: blood test
+
+      - name: Build
+        run: blood build slug.main -o slug
+
+      - name: CLI smoke test
+        run: |
+          set -u
+          expect() {
+            want_out=$1; want_code=$2; shift 2
+            set +e
+            got_out=$(./slug "$@" 2>/dev/null)
+            got_code=$?
+            set -e
+            if [ "$got_out" != "$want_out" ] || [ "$got_code" != "$want_code" ]; then
+              echo "FAIL: slug $*"
+              echo "  want ($want_code): $want_out"
+              echo "  got  ($got_code): $got_out"
+              exit 1
+            fi
+            echo "ok: slug $* -> $got_out ($got_code)"
+          }
+          expect "creme-brulee-co" 0 "Crème Brûlée & Co."
+          expect "hello_world" 0 --separator _ "Hello, World!"
+          expect "a-very-long-article" 0 --max-length 20 "A very long article title here"
+          expect "привет-мир" 0 --unicode "Привет мир"
+          expect "privet-mir" 0 "Привет мир"
+          expect '{"input":"Hello, World!","slug":"hello-world"}' 0 --json "Hello, World!"
+          expect "" 1 "!!!"
+          expect "" 2
+          expect "" 2 --separator x hi
+          expect "" 2 --max-length abc hi
+          expect "" 2 --no-such-flag hi
+          ./slug --help | grep -q "Usage: slug"
+          test "$(printf 'One Title\nŁódź\n' | ./slug --stdin)" = "$(printf 'one-title\nlodz')"
